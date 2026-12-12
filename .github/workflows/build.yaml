@@ -36,7 +36,7 @@ jobs:
       - name: Bundle (full)
         working-directory: ./buildscripts
         run: |
-          sudo chmod +x bundle_full.sh
+          find . -type f -name '*.sh' -exec chmod +x {} +
           ./bundle_full.sh
       - name: Verify audio filters & 16KB alignment
         working-directory: ./buildscripts
