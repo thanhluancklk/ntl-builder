@@ -1,0 +1,57 @@
+name: Build DeepFilterNet3 Sync LADSPA (Android arm64-v8a)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag name'
+        required: true
+        default: 'v1.1.11-df3-poc2'
+
+permissions:
+  contents: write
+
+jobs:
+  build-deepfilter-sync-arm64:
+    name: Build Sync DeepFilterNet3 LADSPA arm64-v8a
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Rust (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Build crash-free synchronous libdeep_filter_ladspa.so
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 https://github.com/Rikorose/DeepFilterNet.git dfnet
+          cp buildscripts/deepfilter_ladspa_sync.rs dfnet/ladspa/src/lib.rs
+          cd dfnet
+          sed -i '/use-jemalloc/d' ladspa/Cargo.toml
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$(ls -d ${ANDROID_HOME}/ndk/* | sort -V | tail -n1)}}"
+          NDK_BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "Using NDK: $NDK"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android21-clang"
+          export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android21-clang"
+          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --release --target aarch64-linux-android -p deep-filter-ladspa --no-default-features
+          SO="target/aarch64-linux-android/release/libdeep_filter_ladspa.so"
+          "$NDK_BIN/llvm-strip" --strip-unneeded "$SO"
+          nm -D "$SO" | grep "ladspa_descriptor"
+          readelf -l "$SO" | grep LOAD
+          ls -lh "$SO"
+          mkdir -p ../poc_out
+          cp "$SO" ../poc_out/libdeep_filter_ladspa-arm64-v8a.so
+          cd ../poc_out
+          sha256sum libdeep_filter_ladspa-arm64-v8a.so | tee SHA256SUMS.txt
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: true
+          tag_name: ${{ inputs.release_tag || 'v1.1.11-df3-poc2' }}
+          files: |
+            poc_out/libdeep_filter_ladspa-arm64-v8a.so
+            poc_out/SHA256SUMS.txt
