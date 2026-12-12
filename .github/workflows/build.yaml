@@ -1,0 +1,75 @@
+name: Build libmpv-android (Full + Audio Filters)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag name'
+        required: true
+        default: 'v1.1.11-audio1'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Full Android libmpv
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Java JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Symlink SDK
+        working-directory: ./buildscripts
+        run: |
+          mkdir -p sdk
+          ln -s ${ANDROID_HOME} ./sdk/android-sdk-linux
+      - name: Bundle (full)
+        working-directory: ./buildscripts
+        run: |
+          sudo chmod +x bundle_full.sh
+          ./bundle_full.sh
+      - name: Verify audio filters & 16KB alignment
+        working-directory: ./buildscripts
+        run: |
+          set -euo pipefail
+          SO="prefix/arm64-v8a/usr/local/lib/libmpv.so"
+          for f in arnndn afftdn dynaudnorm speechnorm highpass lowpass acompressor; do
+            if strings "$SO" | grep -q "$f"; then
+              echo "OK filter: $f"
+            else
+              echo "MISSING filter: $f"
+              exit 1
+            fi
+          done
+          readelf -l "$SO" | grep LOAD
+          sha256sum artifacts/full/full-*.jar | tee artifacts/full/SHA256SUMS.txt
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libmpv-android-full
+          path: |
+            ./buildscripts/artifacts/full/**
+            ./buildscripts/debug-symbols-full.zip
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          draft: false
+          prerelease: false
+          tag_name: ${{ inputs.release_tag || 'v1.1.11-audio1' }}
+          files: |
+            buildscripts/artifacts/full/full-arm64-v8a.jar
+            buildscripts/artifacts/full/full-armeabi-v7a.jar
+            buildscripts/artifacts/full/full-x86_64.jar
+            buildscripts/artifacts/full/SHA256SUMS.txt
+            buildscripts/debug-symbols-full.zip
