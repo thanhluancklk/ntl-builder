@@ -27,22 +27,27 @@ const MIN_PROC_BUF_MAX: f32 = 10.;
 const ID_MONO: u64 = 7843795;
 const ID_STEREO: u64 = 7843796;
 
-static MODEL_CACHE: OnceLock<Mutex<Option<DfTract>>> = OnceLock::new();
+struct SendDfTract(DfTract);
+// SAFETY: Each LADSPA plugin instance is exclusively owned and invoked sequentially
+// by FFmpeg af_ladspa; shared MODEL_CACHE access is serialized by Mutex.
+unsafe impl Send for SendDfTract {}
 
-fn clone_or_init_df(channels: usize) -> Option<DfTract> {
+static MODEL_CACHE: OnceLock<Mutex<Option<SendDfTract>>> = OnceLock::new();
+
+fn clone_or_init_df(channels: usize) -> Option<SendDfTract> {
     let cache = MODEL_CACHE.get_or_init(|| Mutex::new(None));
     let mut guard = cache.lock().ok()?;
     if let Some(m) = guard.as_ref() {
-        if m.ch == channels {
-            return Some(m.clone());
+        if m.0.ch == channels {
+            return Some(SendDfTract(m.0.clone()));
         }
     }
     let df_params = DfParams::default();
     let r_params = RuntimeParams::default_with_ch(channels);
     let df = DfTract::new(df_params, &r_params).ok()?;
     let cloned = df.clone();
-    *guard = Some(df);
-    Some(cloned)
+    *guard = Some(SendDfTract(df));
+    Some(SendDfTract(cloned))
 }
 
 struct ControlState {
@@ -66,7 +71,7 @@ impl Default for ControlState {
 }
 
 struct DfSyncPlugin {
-    df: Option<DfTract>,
+    df: Option<SendDfTract>,
     ch: usize,
     hop: usize,
     in_buf: Vec<VecDeque<f32>>,
@@ -81,7 +86,7 @@ impl DfSyncPlugin {
     fn new(channels: usize, sample_rate: u64) -> Self {
         let df = clone_or_init_df(channels);
         let (hop, bypass) = match df.as_ref() {
-            Some(m) if m.sr as u64 == sample_rate && m.hop_size > 0 => (m.hop_size, false),
+            Some(m) if m.0.sr as u64 == sample_rate && m.0.hop_size > 0 => (m.0.hop_size, false),
             _ => (480, true),
         };
         let in_buf = vec![VecDeque::with_capacity(hop * 4); channels];
@@ -138,7 +143,8 @@ impl Plugin for DfSyncPlugin {
             idx += 1;
         }
 
-        if let Some(df) = self.df.as_mut() {
+        if let Some(df_wrap) = self.df.as_mut() {
+            let df = &mut df_wrap.0;
             for p in ports[idx..].iter() {
                 let &v = p.unwrap_control();
                 if !v.is_finite() {
@@ -196,7 +202,7 @@ impl Plugin for DfSyncPlugin {
 
         // 2. Synchronously process every complete hop_size frame (zero threads, zero sleep, zero drops)
         let df = match self.df.as_mut() {
-            Some(d) => d,
+            Some(d) => &mut d.0,
             None => return,
         };
         while self.in_buf[0].len() >= self.hop {
