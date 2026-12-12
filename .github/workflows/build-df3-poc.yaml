@@ -1,0 +1,129 @@
+name: Build DeepFilterNet3 PoC (Android arm64-v8a)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag name'
+        required: true
+        default: 'v1.1.11-df3-poc'
+
+permissions:
+  contents: write
+
+jobs:
+  build-libmpv-arm64:
+    name: Build libmpv arm64-v8a (+LADSPA)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Java JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Install ladspa-sdk & Symlink SDK
+        working-directory: ./buildscripts
+        run: |
+          sudo apt-get update && sudo apt-get install -y ladspa-sdk
+          mkdir -p sdk
+          ln -s ${ANDROID_HOME} ./sdk/android-sdk-linux
+      - name: Download, patch & build arm64-v8a libmpv
+        working-directory: ./buildscripts
+        run: |
+          set -euxo pipefail
+          find . -type f -name '*.sh' -exec chmod +x {} +
+          ./download.sh
+          ./patch.sh
+          cp flavors/full.sh scripts/ffmpeg.sh
+          ./build.sh --arch arm64
+          . ./include/depinfo.sh
+          ./sdk/android-sdk-linux/ndk/$v_ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-all prefix/arm64-v8a/usr/local/lib/libmpv.so
+          SO="prefix/arm64-v8a/usr/local/lib/libmpv.so"
+          for f in ladspa aresample aformat anull volume alimiter arnndn afftdn dynaudnorm speechnorm highpass lowpass acompressor; do
+            if strings "$SO" | grep -q "ff_af_$f"; then
+              echo "OK filter: ff_af_$f"
+            else
+              echo "MISSING filter: ff_af_$f"
+              exit 1
+            fi
+          done
+          readelf -l "$SO" | grep LOAD
+          cd deps/media-kit-android-helper
+          chmod +x gradlew
+          ./gradlew assembleRelease
+          unzip -o app/build/outputs/apk/release/app-release.apk -d app/build/outputs/apk/release
+          cp ../../prefix/arm64-v8a/usr/local/lib/libmpv.so app/build/outputs/apk/release/lib/arm64-v8a/
+          cd app/build/outputs/apk/release
+          zip -r full-arm64-v8a.jar lib/arm64-v8a/*.so
+          cd ../../../../../../..
+          mkdir -p artifacts/poc
+          cp deps/media-kit-android-helper/app/build/outputs/apk/release/full-arm64-v8a.jar artifacts/poc/
+      - name: Upload libmpv arm64 jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: poc-libmpv-arm64
+          path: buildscripts/artifacts/poc/full-arm64-v8a.jar
+
+  build-deepfilter-arm64:
+    name: Build DeepFilterNet3 LADSPA arm64-v8a
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Setup Rust (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Build libdeep_filter_ladspa.so (DeepFilterNet3 standard 7.98MB)
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 https://github.com/Rikorose/DeepFilterNet.git dfnet
+          cd dfnet
+          sed -i '/use-jemalloc/d' ladspa/Cargo.toml
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-$(ls -d ${ANDROID_HOME}/ndk/* | sort -V | tail -n1)}}"
+          NDK_BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "Using NDK: $NDK"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$NDK_BIN/aarch64-linux-android21-clang"
+          export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android21-clang"
+          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
+          export RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --release --target aarch64-linux-android -p deep-filter-ladspa --no-default-features
+          SO="target/aarch64-linux-android/release/libdeep_filter_ladspa.so"
+          "$NDK_BIN/llvm-strip" --strip-unneeded "$SO"
+          nm -D "$SO" | grep "ladspa_descriptor"
+          readelf -l "$SO" | grep LOAD
+          ls -lh "$SO"
+          mkdir -p ../poc_out
+          cp "$SO" ../poc_out/libdeep_filter_ladspa-arm64-v8a.so
+      - name: Upload DeepFilterNet3 LADSPA so
+        uses: actions/upload-artifact@v4
+        with:
+          name: poc-df3-arm64
+          path: poc_out/libdeep_filter_ladspa-arm64-v8a.so
+
+  publish-poc:
+    name: Publish PoC Release
+    needs: [build-libmpv-arm64, build-deepfilter-arm64]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_files
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        working-directory: release_files
+        run: |
+          ls -lh
+          sha256sum full-arm64-v8a.jar libdeep_filter_ladspa-arm64-v8a.so | tee SHA256SUMS.txt
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: true
+          tag_name: ${{ inputs.release_tag || 'v1.1.11-df3-poc' }}
+          files: |
+            release_files/full-arm64-v8a.jar
+            release_files/libdeep_filter_ladspa-arm64-v8a.so
+            release_files/SHA256SUMS.txt

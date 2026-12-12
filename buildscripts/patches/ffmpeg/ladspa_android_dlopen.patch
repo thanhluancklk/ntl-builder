@@ -1,0 +1,12 @@
+--- a/libavfilter/af_ladspa.c
++++ b/libavfilter/af_ladspa.c
+@@ -534,6 +534,9 @@ static av_cold int init(AVFilterContext *ctx)
+ 
+         if (!s->dl_handle)
+             s->dl_handle = try_load("/usr/lib/ladspa", s->dl_name);
++
++        if (!s->dl_handle)
++            s->dl_handle = dlopen(s->dl_name, RTLD_LOCAL|RTLD_NOW);
+     }
+     if (!s->dl_handle) {
+         av_log(ctx, AV_LOG_ERROR, "Failed to load '%s'\n", s->dl_name);

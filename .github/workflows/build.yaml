@@ -1,9 +1,6 @@
 name: Build libmpv-android (Full + Audio Filters)
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       release_tag:
@@ -31,6 +28,7 @@ jobs:
       - name: Symlink SDK
         working-directory: ./buildscripts
         run: |
+          sudo apt-get update && sudo apt-get install -y ladspa-sdk
           mkdir -p sdk
           ln -s ${ANDROID_HOME} ./sdk/android-sdk-linux
       - name: Bundle (full)

@@ -23,6 +23,11 @@ cpu=armv7-a
 cpuflags=
 [[ "$ndk_triple" == "arm"* ]] && cpuflags="$cpuflags -mfpu=neon -mcpu=cortex-a8"
 
+if [ -f /usr/include/ladspa.h ]; then
+	mkdir -p "$prefix_dir/include"
+	cp -f /usr/include/ladspa.h "$prefix_dir/include/ladspa.h"
+fi
+
 ../configure \
 	--target-os=android --enable-cross-compile --cross-prefix=$ndk_triple- --ar=$AR --cc=$CC --nm=llvm-nm --ranlib=$RANLIB \
 	--arch=${ndk_triple%%-*} --cpu=$cpu --pkg-config=pkg-config \
@@ -76,6 +81,7 @@ cpuflags=
 	--enable-libdav1d \
 	\
 	--enable-libxml2 \
+	--enable-ladspa \
 	\
 	--enable-avutil \
 	--enable-avcodec \
@@ -88,6 +94,7 @@ cpuflags=
 	\
 	--enable-filter=overlay \
 	--enable-filter=equalizer \
+	--enable-filter=ladspa \
 	--enable-filter=aresample \
 	--enable-filter=aformat \
 	--enable-filter=anull \
