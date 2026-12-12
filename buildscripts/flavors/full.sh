@@ -88,6 +88,11 @@ cpuflags=
 	\
 	--enable-filter=overlay \
 	--enable-filter=equalizer \
+	--enable-filter=aresample \
+	--enable-filter=aformat \
+	--enable-filter=anull \
+	--enable-filter=volume \
+	--enable-filter=alimiter \
 	--enable-filter=arnndn \
 	--enable-filter=afftdn \
 	--enable-filter=dynaudnorm \

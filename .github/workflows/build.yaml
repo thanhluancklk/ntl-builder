@@ -9,7 +9,7 @@ on:
       release_tag:
         description: 'Release tag name'
         required: true
-        default: 'v1.1.11-audio1'
+        default: 'v1.1.11-audio2'
 
 permissions:
   contents: write
@@ -43,11 +43,11 @@ jobs:
         run: |
           set -euo pipefail
           SO="prefix/arm64-v8a/usr/local/lib/libmpv.so"
-          for f in arnndn afftdn dynaudnorm speechnorm highpass lowpass acompressor; do
-            if strings "$SO" | grep -q "$f"; then
-              echo "OK filter: $f"
+          for f in aresample aformat anull volume alimiter arnndn afftdn dynaudnorm speechnorm highpass lowpass acompressor; do
+            if strings "$SO" | grep -q "ff_af_$f"; then
+              echo "OK filter: ff_af_$f"
             else
-              echo "MISSING filter: $f"
+              echo "MISSING filter: ff_af_$f"
               exit 1
             fi
           done
@@ -66,7 +66,7 @@ jobs:
         with:
           draft: false
           prerelease: false
-          tag_name: ${{ inputs.release_tag || 'v1.1.11-audio1' }}
+          tag_name: ${{ inputs.release_tag || 'v1.1.11-audio2' }}
           files: |
             buildscripts/artifacts/full/full-arm64-v8a.jar
             buildscripts/artifacts/full/full-armeabi-v7a.jar
